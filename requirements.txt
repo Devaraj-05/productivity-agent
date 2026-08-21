@@ -1,0 +1,9 @@
+fastapi>=0.100.0
+uvicorn>=0.22.0
+# The codelab asks for google-adk>=1.27.1, which resolves forward to 2.x. Pinned to the
+# exact version proven in Labs 1 and 2; App, Runner, InMemorySessionService, FunctionTool
+# and LlmAgent are all present here.
+google-adk==2.6.2
+google-auth
+google-api-python-client
+python-dotenv>=1.0.1
