@@ -201,3 +201,42 @@ def test_the_write_tool_has_no_task_list_parameter():
     schema = FunctionTool(tools.append_approved_tasks)._get_declaration().parameters_json_schema
 
     assert set(schema["properties"]) == {"spreadsheet_id"}
+
+
+# --- error reporting ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "error,expected_cause,expected_words",
+    [
+        ("403 Request had insufficient authentication scopes", "missing_scope", "Google Sheets"),
+        ("403 Grant roles/serviceusage.serviceUsageConsumer", "missing_serviceusage_role", "quota"),
+        ("404 Requested entity was not found", "not_found", "no spreadsheet"),
+        ("403 The caller does not have permission", "not_shared", "shared"),
+    ],
+)
+def test_a_read_failure_names_the_real_reason(monkeypatch, error, expected_cause, expected_words):
+    """A generic message is worse than no message: the model fills the gap with a
+    plausible-sounding cause of its own and sends the manager to fix the wrong thing."""
+
+    def explode(*args, **kwargs):
+        raise RuntimeError(error)
+
+    monkeypatch.setattr(sheets, "read_values", explode)
+
+    result = tools.read_spreadsheet_values("sheet-id", "POS-2025!A:I")
+
+    assert result["cause"] == expected_cause
+    assert expected_words in result["message"]
+
+
+def test_a_read_failure_forbids_the_model_from_speculating(monkeypatch):
+    def explode(*args, **kwargs):
+        raise RuntimeError("403 Request had insufficient authentication scopes")
+
+    monkeypatch.setattr(sheets, "read_values", explode)
+
+    message = tools.read_spreadsheet_values("sheet-id", "POS-2025!A:I")["message"].lower()
+
+    assert "do not guess" in message
+    assert "memory" in message

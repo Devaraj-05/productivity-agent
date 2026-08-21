@@ -81,14 +81,22 @@ def read_spreadsheet_values(spreadsheet_id: str, range_name: str) -> dict[str, A
     try:
         rows = sheets.read_values(spreadsheet_id, range_name)
     except Exception as exc:  # reported to the model, never raised into the turn
-        logger.exception("Sheets read failed")
+        cause, explanation = sheets.diagnose(exc)
+        logger.exception("Sheets read failed (%s)", cause)
         return {
             "status": "error",
+            "cause": cause,
+            # The reason goes in `message`, not only in `detail`. An earlier version put
+            # a generic sentence here and the real error in `detail`; the model relayed
+            # the generic sentence and invented a plausible cause of its own -- telling
+            # the manager to check a spreadsheet id that was perfectly correct.
             "message": (
-                "Could not read the spreadsheet. Tell the manager you cannot reach it "
-                "right now rather than working from memory."
+                f"Could not read the spreadsheet because {explanation}. Tell the manager "
+                "exactly that reason. Do not guess at a different cause, do not suggest "
+                "they check the id or tab name unless that is the reason given, and do "
+                "not answer from memory."
             ),
-            "detail": str(exc),
+            "detail": str(exc)[:500],
         }
     return {"status": "ok", "row_count": len(rows), "rows": rows}
 

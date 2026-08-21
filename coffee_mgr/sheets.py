@@ -140,3 +140,39 @@ def ensure_headers(
 
     write_values(spreadsheet_id, f"{tab_name}!A1", [list(headers)], service=service)
     return {"status": "ok", "written": True}
+
+
+#: Sheets returns 403 for several unrelated reasons and the remedy differs for each.
+#: Both the tool layer and scripts/probe_env.py classify errors through here, so the
+#: agent and the pre-flight check can never disagree about what a failure means.
+def diagnose(exc: Exception) -> tuple[str, str]:
+    """Classify a Sheets API failure.
+
+    Returns (cause, explanation). The explanation is written to be repeated to a
+    non-technical person verbatim, because that is what the agent does with it.
+    """
+    detail = str(exc)
+    lowered = detail.lower()
+
+    if "insufficient authentication scopes" in lowered or "accesstokenscope" in lowered.replace("_", ""):
+        return (
+            "missing_scope",
+            "the credentials this service is running with do not include permission to "
+            "use Google Sheets",
+        )
+    if "serviceusage" in lowered:
+        return (
+            "missing_serviceusage_role",
+            "this service's identity is not allowed to use the project's API quota",
+        )
+    if "404" in detail or "not found" in lowered:
+        return (
+            "not_found",
+            "no spreadsheet exists with that id",
+        )
+    if "403" in detail or "permission" in lowered:
+        return (
+            "not_shared",
+            "the spreadsheet has not been shared with this service's account",
+        )
+    return ("unknown", "the spreadsheet could not be read")
