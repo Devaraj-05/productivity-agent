@@ -55,6 +55,49 @@ def _verdict(name: str, ok: bool, detail: str) -> bool:
 # --- 1. the sheet -----------------------------------------------------------------
 
 
+def _diagnose_sheet_error(exc: Exception, settings) -> str:
+    """Say which 403 this actually is.
+
+    Three unrelated failures all surface as a 403 from the Sheets API, and the fix for
+    each has nothing to do with the other two. An earlier version of this probe printed
+    one generic "share the sheet" hint for all of them, which sent the reader off to
+    re-check something that was never broken while the real cause — a missing
+    serviceusage role — went unmentioned.
+    """
+    detail = str(exc)
+    head = f"{type(exc).__name__}: {detail[:260]}"
+
+    if "serviceusage" in detail.lower():
+        return (
+            f"{head}\n"
+            "       This is NOT a sharing problem. The identity cannot use this project's\n"
+            "       API quota. Grant it:\n"
+            f"         gcloud projects add-iam-policy-binding {settings.project} \\\n"
+            '           --member="serviceAccount:<your-agent-sa>" \\\n'
+            '           --role="roles/serviceusage.serviceUsageConsumer" --condition=None'
+        )
+
+    if "scope" in detail.lower():
+        return (
+            f"{head}\n"
+            "       ADC is missing the spreadsheets scope. gcloud's own OAuth client is\n"
+            "       blocked from requesting it, so impersonate the service account:\n"
+            "         gcloud auth application-default login \\\n"
+            "           --impersonate-service-account=<your-agent-sa> \\\n"
+            "           --scopes=https://www.googleapis.com/auth/spreadsheets,"
+            "https://www.googleapis.com/auth/cloud-platform"
+        )
+
+    if "404" in detail or "not found" in detail.lower():
+        return f"{head}\n       Check SPREADSHEET_ID is the id from the URL, not the whole URL."
+
+    return (
+        f"{head}\n"
+        "       Most likely the sheet is not shared with the identity you are running as.\n"
+        "       Open the sheet, click Share, and add that account as an Editor."
+    )
+
+
 def check_sheet(settings) -> bool:
     try:
         spreadsheet_id = settings.require_spreadsheet_id()
@@ -64,16 +107,7 @@ def check_sheet(settings) -> bool:
     try:
         tabs = sheets.list_tab_titles(spreadsheet_id)
     except Exception as exc:
-        return _verdict(
-            "Google Sheet",
-            False,
-            f"{type(exc).__name__}: {str(exc)[:300]}\n"
-            "       Share the sheet with the identity you are running as (Editor), and\n"
-            "       make sure ADC has the spreadsheets scope:\n"
-            "       gcloud auth application-default login --scopes="
-            "https://www.googleapis.com/auth/spreadsheets,"
-            "https://www.googleapis.com/auth/cloud-platform",
-        )
+        return _verdict("Google Sheet", False, _diagnose_sheet_error(exc, settings))
 
     print(f"       tabs: {', '.join(tabs)}")
     if settings.pos_tab not in tabs:
