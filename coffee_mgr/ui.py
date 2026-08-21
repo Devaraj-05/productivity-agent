@@ -280,8 +280,13 @@ function summarise(name, args) {
   if (name === 'execute_sandbox_command') {
     const cmd = args.command || '';
     const lines = cmd.split(String.fromCharCode(10)).length;
-    const lang = /python3?/.test(cmd) ? 'Python' : 'shell';
-    return {short: lang + ' · ' + lines + ' lines', full: cmd};
+    // indexOf, not a regex. A backslash escape here was silently turned into a
+    // literal backspace byte in transit. That is still valid regex, so it parsed,
+    // every syntax check passed, and every Python analysis was labelled 'shell'.
+    // No escapes in this expression means nothing left to corrupt.
+    const lang = cmd.indexOf('python') >= 0 ? 'Python' : 'shell';
+    const unit = lines === 1 ? ' line' : ' lines';
+    return {short: lang + ' · ' + lines + unit, full: cmd};
   }
   return {short: args.range_name || args.tab_name || '', full: ''};
 }
