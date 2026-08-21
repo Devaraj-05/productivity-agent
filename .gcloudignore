@@ -1,0 +1,15 @@
+# gcloud uploads this directory as the build source. Without this file it infers
+# exclusions from .gitignore, which works but is implicit -- and .venv/ in Cloud Shell is
+# several hundred MB of wheels that would be uploaded on every deploy.
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.git/
+.gitignore
+.env
+
+# Not needed to build or run the service.
+tests/
+scripts/
+*.md
