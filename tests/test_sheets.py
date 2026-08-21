@@ -54,11 +54,21 @@ class FakeSheets:
         return _Call(self.calls, "values.update", kwargs, {"updatedRange": "X!A1"})
 
     def append(self, **kwargs):
+        # Report back the number of rows actually handed over, the way the real API does.
+        # Returning a constant here let a bug through once: production started trusting
+        # the API's count instead of len(rows), and the fake happily claimed 1 row for
+        # every call regardless.
+        rows = kwargs.get("body", {}).get("values", [])
         return _Call(
             self.calls,
             "values.append",
             kwargs,
-            {"updates": {"updatedRows": 1, "updatedRange": "TODO-2026!A2:D2"}},
+            {
+                "updates": {
+                    "updatedRows": len(rows),
+                    "updatedRange": f"TODO-2026!A2:D{1 + len(rows)}",
+                }
+            },
         )
 
     def batchUpdate(self, **kwargs):  # noqa: N802 - matches the Google client's name

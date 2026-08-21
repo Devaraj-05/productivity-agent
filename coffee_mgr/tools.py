@@ -14,7 +14,12 @@ from __future__ import annotations
 
 import logging
 from datetime import date
-from typing import Any, TypedDict
+from typing import Any
+
+# typing_extensions, not typing. Pydantic — which ADK uses to build the tool schema —
+# refuses `typing.TypedDict` on Python < 3.12, and the container runs 3.11. This import
+# is correct on every version, so it is not a workaround for the pin.
+from typing_extensions import TypedDict
 
 from google.adk.tools import ToolContext
 
@@ -204,12 +209,17 @@ def append_approved_tasks(spreadsheet_id: str, tool_context: ToolContext) -> dic
             "detail": str(exc),
         }
 
+    # The count comes from the API's own report of what it appended, not from how many
+    # rows we handed it — they should agree, and if they ever do not, the manager should
+    # be told the truthful number.
+    written = result.get("appended_rows", len(rows))
     return {
         "status": "ok",
         "tab": tab,
-        "rows_written": len(rows),
+        "rows_written": written,
+        "updated_range": result.get("updated_range"),
         "rows": rows,
-        "message": f"Wrote {len(rows)} task(s) to {tab}.",
+        "message": f"Wrote {written} task(s) to {tab}.",
     }
 
 

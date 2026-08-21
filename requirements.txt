@@ -6,4 +6,8 @@ uvicorn>=0.22.0
 google-adk==2.6.2
 google-auth
 google-api-python-client
+# Imported directly by coffee_mgr/tools.py. Pydantic rejects typing.TypedDict on
+# Python < 3.12 and the container runs 3.11, so the typing_extensions one is required
+# rather than merely available transitively.
+typing_extensions>=4.12
 python-dotenv>=1.0.1
