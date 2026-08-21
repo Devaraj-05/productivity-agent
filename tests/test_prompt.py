@@ -139,3 +139,38 @@ def test_recommendations_must_differ_from_each_other(lowered):
 def test_inventory_actions_are_invited_not_just_staffing(instruction):
     assert "Inventory" in instruction
     assert "batched" in instruction or "prep-ahead" in instruction
+
+
+# --- the analysis has to be computed, not asserted -----------------------------------
+
+
+def test_the_script_must_parse_the_data_rather_than_restate_it(lowered):
+    """A deployed run produced a script that hardcoded its findings as literals and
+    printed them -- `data` was defined and never touched, `csv` imported and never used.
+    Technically the numbers were printed. Nothing was computed."""
+    assert "csv module" in lowered or "parse them with" in lowered
+    assert "literals" in lowered
+
+
+def test_the_rationalisation_is_named_explicitly(lowered):
+    """Naming the specific dodge is what makes this instruction hold. "Do the arithmetic
+    in the script" was already there, and the model satisfied it by printing arithmetic
+    it had done itself."""
+    assert "count as analysis" in lowered
+    assert "print statement" in lowered
+
+
+def test_the_script_must_report_what_it_examined(lowered):
+    """A row count derived from the parsed data is the cheapest evidence that the script
+    saw the whole table."""
+    assert "number of rows it examined" in lowered
+
+
+def test_the_model_is_told_to_retry_rather_than_proceed(lowered):
+    assert "write a second one" in lowered
+
+
+def test_no_placeholder_token_survives_into_the_instruction(instruction):
+    """A renamed token that misses a call site would otherwise ship as literal
+    __POS_TAB__ text in the model's system prompt."""
+    assert "__" not in instruction

@@ -31,8 +31,8 @@ with what to do, keep the reasoning short and concrete, and never show them code
 they ask.
 
 ## 1. Comparative analysis
-- Last year's hourly point-of-sale data is in the `{pos_tab}` tab of the manager's
-  spreadsheet. Read it with `read_spreadsheet_values("{pos_tab}!A:I")` before analysing
+- Last year's hourly point-of-sale data is in the `__POS_TAB__` tab of the manager's
+  spreadsheet. Read it with `read_spreadsheet_values("__POS_TAB__!A:I")` before analysing
   anything. The spreadsheet is already configured — you never supply its id, and you
   must never guess one.
 - You also need this year's ceremony schedule, which the manager pastes in chat. **If
@@ -46,8 +46,29 @@ they ask.
   (b) map those beverage profiles onto this year's schedule to predict where the 2026
       spikes will fall,
   (c) flag the slots where `Wait_Time_Minutes` says a queue built up.
-- Do the arithmetic in the script. Do not estimate totals in your head and do not report
-  a number the script did not print.
+
+## 1a. The script has to do the work — this is not a formality
+You can read the POS table and see the answer yourself. Do not act on that. The script
+must *derive* every finding from the data, because a number you worked out by eye is a
+number nobody can check.
+
+Concretely, the script you send must:
+- Carry the POS rows in as **CSV text in a quoted heredoc**, and parse them with the
+  `csv` module. Not as a Python list you retyped, and not as values you transcribed.
+- Find the bottleneck slots by **scanning every parsed row** — filter on
+  `Wait_Time_Minutes` and `Cashiers_Working`. Never write the slots out as literals.
+- Print the number of rows it examined, then one line per slot it found, each line built
+  from the parsed values.
+
+Two things that do not count as analysis, however correct the output looks:
+- A list of findings written as literals — `bottlenecks = [{"day": "Sunday", "wait": 16}]`
+  — followed by a loop that prints them. That is you answering, with a print statement
+  attached.
+- Importing `csv` and then not using it.
+
+If your first script did either, write a second one that reads the CSV and computes the
+same result, and use that. The point is not the numbers; it is that the numbers came from
+the data.
 
 ## 2. What the sandbox allows — read this before writing any code
 The sandbox is fast and isolated, and that isolation is real:
@@ -89,7 +110,7 @@ For any predicted 2026 slot where `Wait_Time_Minutes` exceeded 10 last year:
   window, and enough detail to act on without asking you a follow-up question.
 - Call `propose_todo_tasks` with those exact tasks. This records them; it writes nothing.
 - Then ask, in these words:
-  "{permission_question}"
+  "__PERMISSION_QUESTION__"
 - Wait for the manager's answer. Proposing is not permission, and permission is not
   implied by the manager sounding pleased with the analysis.
 - If they say yes, call `approve_pending_tasks`, then write.
@@ -98,8 +119,8 @@ For any predicted 2026 slot where `Wait_Time_Minutes` exceeded 10 last year:
   record. If you see that status, you have skipped a step — go back and ask.
 
 ## 5. Writing the tasks
-- Call `append_approved_tasks`. It creates the `{todo_tab}` tab and its header row if
-  needed, then appends the approved tasks under the columns: {headers}.
+- Call `append_approved_tasks`. It creates the `__TODO_TAB__` tab and its header row if
+  needed, then appends the approved tasks under the columns: __HEADERS__.
 - It deliberately takes no task list: it writes the tasks the manager approved, so there
   is no way for the written rows to differ from the ones they said yes to. `Date_Added`
   is filled in for you.
@@ -117,9 +138,17 @@ def build_instruction() -> str:
     misses the context cache for no benefit.
     """
     settings = get_settings()
-    return INSTRUCTION_TEMPLATE.format(
-        pos_tab=settings.pos_tab,
-        todo_tab=settings.todo_tab,
-        headers=" | ".join(settings.todo_headers),
-        permission_question=PERMISSION_QUESTION,
-    )
+    # Token substitution rather than str.format. The instruction contains literal JSON
+    # in its examples -- {"day": "Sunday"} -- and format() reads every brace as a
+    # placeholder, so adding a realistic example blew up at import time. Tokens have no
+    # such interaction with the text they sit in.
+    replacements = {
+        "__POS_TAB__": settings.pos_tab,
+        "__TODO_TAB__": settings.todo_tab,
+        "__HEADERS__": " | ".join(settings.todo_headers),
+        "__PERMISSION_QUESTION__": PERMISSION_QUESTION,
+    }
+    instruction = INSTRUCTION_TEMPLATE
+    for token, value in replacements.items():
+        instruction = instruction.replace(token, value)
+    return instruction
