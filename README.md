@@ -157,7 +157,9 @@ error names a bucket rather than an IAM role, so it is not obvious what went wro
 
 ```bash
 # Deploying with --service-account needs iam.serviceAccounts.actAs on that account.
-# serviceAccountTokenCreator is a different permission and does not cover it.
+# serviceAccountTokenCreator does NOT cover this -- it is a different permission with a
+# different job (see step 4, where it is genuinely needed). Skip this if you are already
+# project Owner, which includes actAs.
 gcloud iam service-accounts add-iam-policy-binding $SERVICE_ACCOUNT_ADDRESS \
   --member="user:$(gcloud config get-value account)" \
   --role="roles/iam.serviceAccountUser"
@@ -172,12 +174,29 @@ gcloud projects add-iam-policy-binding $GOOGLE_CLOUD_PROJECT \
 
 ### 4. Local credentials
 
-ADC does not include the Sheets scope by default, so ask for it:
+ADC does not include the Sheets scope by default, and asking gcloud for it directly gets
+you **"This app is blocked"** — `spreadsheets` is a sensitive scope and gcloud's own OAuth
+client is not verified for it. Impersonate the service account instead, which is what the
+`serviceAccountTokenCreator` grant is for:
 
 ```bash
+gcloud iam service-accounts add-iam-policy-binding $SERVICE_ACCOUNT_ADDRESS \
+  --member="user:$(gcloud config get-value account)" \
+  --role="roles/iam.serviceAccountTokenCreator"
+
+# ...and let that account use the project's API quota. Without this, Sheets returns a 403
+# that talks about serviceusage and looks nothing like a problem with the sheet.
+gcloud projects add-iam-policy-binding $GOOGLE_CLOUD_PROJECT \
+  --member="serviceAccount:$SERVICE_ACCOUNT_ADDRESS" \
+  --role="roles/serviceusage.serviceUsageConsumer" --condition=None
+
 gcloud auth application-default login \
+  --impersonate-service-account=$SERVICE_ACCOUNT_ADDRESS \
   --scopes=https://www.googleapis.com/auth/spreadsheets,https://www.googleapis.com/auth/cloud-platform
 ```
+
+A useful side effect: the local probe now runs as the *same* identity Cloud Run will use,
+so check 1 answers "can the deployed agent read this sheet?" rather than "can I?"
 
 ### 5. Check before you build on it
 
@@ -282,8 +301,17 @@ library only; if the model forgot, the stderr comes back and it usually corrects
 `--write` is missing from the sandbox invocation. See `coffee_mgr/sandbox.py`.
 
 **`403` reading the sheet**
-It isn't shared with the identity you're running as. For Cloud Run that's the service
-account, not you. Locally, check your ADC has the spreadsheets scope.
+Three unrelated causes share this status code, and the fix for each has nothing to do
+with the other two. `scripts/probe_env.py` tells them apart:
+- *"...roles/serviceusage.serviceUsageConsumer"* — not a sharing problem at all. The
+  identity cannot use the project's API quota; grant it that role.
+- *"insufficient authentication scopes"* — ADC lacks the spreadsheets scope. See step 4.
+- anything else — the sheet is not shared with the identity you are running as. For
+  Cloud Run that is the service account, not you.
+
+**"This app is blocked" during `application-default login`**
+`spreadsheets` is a sensitive scope and gcloud's OAuth client is not verified for it. Use
+the impersonation form in step 4.
 
 **`does not have storage.objects.get access` on `run-sources-...`**
 The Cloud Build grant in step 3. Wait a minute after granting, then redeploy unchanged.
