@@ -279,8 +279,7 @@ const TOOL_LABEL = {
 function summarise(name, args) {
   if (name === 'execute_sandbox_command') {
     const cmd = args.command || '';
-    const lines = cmd.split('
-').length;
+    const lines = cmd.split(String.fromCharCode(10)).length;
     const lang = /python3?/.test(cmd) ? 'Python' : 'shell';
     return {short: lang + ' · ' + lines + ' lines', full: cmd};
   }
@@ -307,8 +306,7 @@ function addTicket(name, args) {
     const sum = document.createElement('summary');
     sum.textContent = 'Show the code';
     const pre = document.createElement('pre');
-    pre.textContent = full.length > 4000 ? full.slice(0, 4000) + '
-…' : full;
+    pre.textContent = full.length > 4000 ? full.slice(0, 4000) + ' …' : full;
     box.appendChild(sum);
     box.appendChild(pre);
     el.appendChild(box);

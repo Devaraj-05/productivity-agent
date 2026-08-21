@@ -96,3 +96,61 @@ def test_the_badge_admits_when_there_is_no_sandbox(monkeypatch):
 
     assert "This host (no sandbox)" in page
     assert 'class="dot local"' in page
+
+
+# --- the page's JavaScript has to actually parse -------------------------------------
+
+
+def _inline_script(page: str) -> str:
+    """The page's own <script> block, excluding the CDN <script src=...> tags."""
+    import re
+
+    blocks = re.findall(r"<script>(.*?)</script>", page, re.DOTALL)
+    assert blocks, "no inline script found"
+    return blocks[-1]
+
+
+def test_no_string_literal_runs_off_the_end_of_its_line(page):
+    """A newline inside a quoted string is a syntax error that kills the *entire*
+    script, so the page loads and silently does nothing at all -- no socket, no send,
+    no rendering. Every other test here passes while that is true, because they only
+    check that substrings are present in the HTML.
+
+    JavaScript has no multi-line ordinary strings, so an odd number of unescaped quotes
+    on a line means one was left open.
+    """
+    import re
+
+    for number, line in enumerate(_inline_script(page).splitlines(), start=1):
+        stripped = line.strip()
+        if stripped.startswith("//"):
+            continue
+        without_escapes = re.sub(r"\\.", "", line)  # drop \' and \" before counting
+        for quote in ("'", '"'):
+            assert without_escapes.count(quote) % 2 == 0, (
+                f"line {number} leaves a {quote} string open: {stripped[:70]}"
+            )
+
+
+def test_brackets_balance(page):
+    """A crude but effective check that nothing was truncated mid-block."""
+    script = _inline_script(page)
+    for opener, closer in (("{", "}"), ("(", ")"), ("[", "]")):
+        assert script.count(opener) == script.count(closer), f"unbalanced {opener}{closer}"
+
+
+def test_node_accepts_the_script_when_it_is_available(page, tmp_path):
+    """The real check, when a JS engine is on the box. Cloud Shell has node; a laptop
+    may not, so this skips rather than fails."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+
+    script = tmp_path / "page.js"
+    script.write_text(_inline_script(page), encoding="utf-8")
+    result = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
