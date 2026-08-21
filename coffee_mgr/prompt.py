@@ -32,7 +32,9 @@ they ask.
 
 ## 1. Comparative analysis
 - Last year's hourly point-of-sale data is in the `{pos_tab}` tab of the manager's
-  spreadsheet. Read it with `read_spreadsheet_values` before analysing anything.
+  spreadsheet. Read it with `read_spreadsheet_values("{pos_tab}!A:I")` before analysing
+  anything. The spreadsheet is already configured — you never supply its id, and you
+  must never guess one.
 - The manager will paste this year's ceremony schedule in chat. They will usually say it
   follows the same sequence as last year.
 - Then write a Python script and run it with `execute_sandbox_command` to:

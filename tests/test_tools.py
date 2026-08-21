@@ -48,21 +48,21 @@ def api(monkeypatch) -> FakeSheets:
 
 
 def test_appending_without_approval_writes_nothing(ctx, api):
-    result = tools.append_approved_tasks("sheet-id", ctx)
+    result = tools.append_approved_tasks(ctx)
 
     assert result["status"] == "approval_required"
     assert api.calls == [], "an unapproved write reached the Sheets API"
 
 
 def test_creating_a_tab_without_approval_writes_nothing(ctx, api):
-    result = tools.create_spreadsheet_tab("sheet-id", "TODO-2026", ctx)
+    result = tools.create_spreadsheet_tab("TODO-2026", ctx)
 
     assert result["status"] == "approval_required"
     assert api.calls == []
 
 
 def test_updating_a_range_without_approval_writes_nothing(ctx, api):
-    result = tools.update_spreadsheet_values("sheet-id", "TODO-2026!A1", [["x"]], ctx)
+    result = tools.update_spreadsheet_values("TODO-2026!A1", [["x"]], ctx)
 
     assert result["status"] == "approval_required"
     assert api.calls == []
@@ -71,7 +71,7 @@ def test_updating_a_range_without_approval_writes_nothing(ctx, api):
 def test_proposing_alone_does_not_unlock_the_write(ctx, api):
     tools.propose_todo_tasks(TASKS, ctx)
 
-    assert tools.append_approved_tasks("sheet-id", ctx)["status"] == "approval_required"
+    assert tools.append_approved_tasks(ctx)["status"] == "approval_required"
     assert api.calls == []
 
 
@@ -79,7 +79,7 @@ def test_a_decline_leaves_the_write_locked(ctx, api):
     tools.propose_todo_tasks(TASKS, ctx)
     tools.decline_pending_tasks(ctx)
 
-    assert tools.append_approved_tasks("sheet-id", ctx)["status"] == "approval_required"
+    assert tools.append_approved_tasks(ctx)["status"] == "approval_required"
     assert api.calls == []
 
 
@@ -90,7 +90,7 @@ def test_the_approved_path_appends_the_tasks(ctx, api):
     tools.propose_todo_tasks(TASKS, ctx)
     tools.approve_pending_tasks(ctx)
 
-    result = tools.append_approved_tasks("sheet-id", ctx)
+    result = tools.append_approved_tasks(ctx)
 
     assert result["status"] == "ok"
     assert result["rows_written"] == 2
@@ -101,7 +101,7 @@ def test_the_written_rows_are_the_approved_rows(ctx, api):
     tools.propose_todo_tasks(TASKS, ctx)
     tools.approve_pending_tasks(ctx)
 
-    result = tools.append_approved_tasks("sheet-id", ctx)
+    result = tools.append_approved_tasks(ctx)
 
     assert [row[0] for row in result["rows"]] == [t["task"] for t in TASKS]
     assert [row[1] for row in result["rows"]] == [t["category"] for t in TASKS]
@@ -111,7 +111,7 @@ def test_the_todo_tab_and_headers_are_created_on_the_way_in(ctx, api):
     tools.propose_todo_tasks(TASKS, ctx)
     tools.approve_pending_tasks(ctx)
 
-    tools.append_approved_tasks("sheet-id", ctx)
+    tools.append_approved_tasks(ctx)
 
     assert "batchUpdate" in api.names()  # tab created
     assert "values.update" in api.names()  # headers written
@@ -120,9 +120,9 @@ def test_the_todo_tab_and_headers_are_created_on_the_way_in(ctx, api):
 def test_one_approval_permits_one_write(ctx, api):
     tools.propose_todo_tasks(TASKS, ctx)
     tools.approve_pending_tasks(ctx)
-    tools.append_approved_tasks("sheet-id", ctx)
+    tools.append_approved_tasks(ctx)
 
-    second = tools.append_approved_tasks("sheet-id", ctx)
+    second = tools.append_approved_tasks(ctx)
 
     assert second["status"] == "approval_required"
     assert api.names().count("values.append") == 1
@@ -138,7 +138,7 @@ def test_a_sheets_failure_is_reported_and_leaves_the_approval_intact(ctx, monkey
 
     monkeypatch.setattr(sheets, "create_tab", explode)
 
-    result = tools.append_approved_tasks("sheet-id", ctx)
+    result = tools.append_approved_tasks(ctx)
 
     assert result["status"] == "error"
     assert "403" in result["detail"]
@@ -151,7 +151,7 @@ def test_a_sheets_failure_is_reported_and_leaves_the_approval_intact(ctx, monkey
 def test_reading_returns_rows_to_the_model(ctx, monkeypatch):
     monkeypatch.setattr(sheets, "read_values", lambda *a, **kw: [["Day", "Time"], ["Saturday", "07:00:00"]])
 
-    result = tools.read_spreadsheet_values("sheet-id", "POS-2025!A:I")
+    result = tools.read_spreadsheet_values("POS-2025!A:I")
 
     assert result["status"] == "ok"
     assert result["row_count"] == 2
@@ -163,7 +163,7 @@ def test_a_read_failure_tells_the_model_not_to_improvise(ctx, monkeypatch):
 
     monkeypatch.setattr(sheets, "read_values", explode)
 
-    result = tools.read_spreadsheet_values("sheet-id", "POS-2025!A:I")
+    result = tools.read_spreadsheet_values("POS-2025!A:I")
 
     assert result["status"] == "error"
     assert "memory" in result["message"].lower()
@@ -193,14 +193,29 @@ def test_the_task_schema_names_its_fields():
     assert schema["$defs"]["TodoTask"]["required"] == ["task", "category", "ceremony"]
 
 
-def test_the_write_tool_has_no_task_list_parameter():
-    """The guarantee rests on this: there is no parameter through which a task list
-    other than the approved one could be supplied."""
+def test_the_write_tool_takes_no_arguments_at_all():
+    """The guarantee rests on this: no parameter through which a different task list --
+    or a different spreadsheet -- could be supplied."""
     from google.adk.tools import FunctionTool
 
     schema = FunctionTool(tools.append_approved_tasks)._get_declaration().parameters_json_schema
 
-    assert set(schema["properties"]) == {"spreadsheet_id"}
+    # None, not an empty object: ADK emits no parameter schema at all, so there is
+    # nothing for the model to fill in even incorrectly.
+    assert schema is None or schema.get("properties", {}) == {}
+
+
+def test_no_tool_asks_the_model_for_the_spreadsheet_id():
+    """The first deployed run had the model invent `15978255938833918524` for a
+    parameter it had no way to know. A tool that asks for a fact the model does not
+    have will get a fabricated one, however firmly the instruction says otherwise."""
+    from google.adk.tools import FunctionTool
+
+    for tool in tools.ALL_TOOLS:
+        schema = FunctionTool(tool)._get_declaration().parameters_json_schema or {}
+        assert "spreadsheet_id" not in schema.get("properties", {}), (
+            f"{tool.__name__} asks the model for the spreadsheet id"
+        )
 
 
 # --- error reporting ----------------------------------------------------------------
@@ -224,7 +239,7 @@ def test_a_read_failure_names_the_real_reason(monkeypatch, error, expected_cause
 
     monkeypatch.setattr(sheets, "read_values", explode)
 
-    result = tools.read_spreadsheet_values("sheet-id", "POS-2025!A:I")
+    result = tools.read_spreadsheet_values("POS-2025!A:I")
 
     assert result["cause"] == expected_cause
     assert expected_words in result["message"]
@@ -236,7 +251,7 @@ def test_a_read_failure_forbids_the_model_from_speculating(monkeypatch):
 
     monkeypatch.setattr(sheets, "read_values", explode)
 
-    message = tools.read_spreadsheet_values("sheet-id", "POS-2025!A:I")["message"].lower()
+    message = tools.read_spreadsheet_values("POS-2025!A:I")["message"].lower()
 
     assert "do not guess" in message
     assert "memory" in message

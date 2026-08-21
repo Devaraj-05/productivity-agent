@@ -67,6 +67,37 @@ This is the same move as Lab 1 refusing an allergen conflict inside `add_to_cart
 Lab 2 never declaring `execute_sql` to its model. It also makes the feature
 *demonstrable*: you can watch the tool refuse.
 
+### A tool never asks the model for a fact it cannot know
+
+The corollary, learned the hard way on the first deployed run. The tools originally took
+`spreadsheet_id` as a parameter, following the codelab's signatures. But the id lives in
+`SPREADSHEET_ID` and the model has never seen it — so when asked, it supplied
+`15978255938833918524`: confident, well-formed, and entirely invented. The read 404'd.
+
+The fix was not a firmer instruction. It was deleting the parameter. Every tool now reads
+the id from configuration, and `append_approved_tasks` takes **no arguments at all**:
+
+```
+execute_sandbox_command    ['command']
+read_spreadsheet_values    ['range_name']
+propose_todo_tasks         ['tasks']
+approve_pending_tasks      []
+create_spreadsheet_tab     ['tab_name']
+update_spreadsheet_values  ['range_name', 'values']
+append_approved_tasks      []          <- nothing to get wrong
+```
+
+A parameter is a question. Ask a question the model cannot answer and you will get an
+answer anyway. `tests/test_tools.py` asserts no tool declares `spreadsheet_id`.
+
+The same run exposed a second version of the problem: the read failed, and the agent told
+the manager to check their spreadsheet id and tab name. Both were correct. It invented
+that diagnosis because the tool returned a generic message and hid the real error in a
+field the model ignored. `sheets.diagnose()` now classifies the failure and the reason
+goes in the message the model actually relays — a vague error is worse than none, because
+the model fills the gap with something plausible and sends the person to fix what was
+never broken.
+
 ### Four things the sandbox actually does
 
 The codelab's tool signature doesn't mention any of these, and each one silently breaks

@@ -3,11 +3,24 @@
 Docstrings here are not documentation for you — ADK turns them into the descriptions the
 model reads when deciding what to call. They are written for that reader.
 
-The shape worth noticing: **`append_approved_tasks` takes no task list.** It writes the
-rows the manager approved, retrieved from session state, and there is no parameter through
-which a different list could be supplied. Combined with the gate on the other write tools,
-that closes the last gap between "the manager approved these three tasks" and "these three
-tasks were written".
+One principle runs through the whole surface: **a tool never asks the model for a fact
+the model has no way of knowing.**
+
+*No spreadsheet id.* It lives in `SPREADSHEET_ID` and the model has never seen it. The
+first deployed run proved what happens when you ask anyway — the model produced
+`15978255938833918524`, a confident, well-formed, entirely invented id, and the read
+404'd. The fix was not a firmer instruction; it was deleting the parameter. Every tool
+here reads the id from configuration.
+
+*No task list on the write.* `append_approved_tasks` takes no arguments at all. It writes
+the rows the manager approved, from session state, so there is no channel through which a
+different list could arrive.
+
+Together with the approval gate, that closes the distance between what the manager saw
+and what reached their spreadsheet.
+
+Docstrings are not documentation for you — ADK turns them into the descriptions the model
+reads when choosing what to call. They are written for that reader.
 """
 
 from __future__ import annotations
@@ -68,16 +81,18 @@ def execute_sandbox_command(command: str) -> dict[str, Any]:
 # --- reading the sheet ------------------------------------------------------------
 
 
-def read_spreadsheet_values(spreadsheet_id: str, range_name: str) -> dict[str, Any]:
+def read_spreadsheet_values(range_name: str) -> dict[str, Any]:
     """Read a range of cells from the manager's spreadsheet.
 
+    The spreadsheet is already configured; you do not choose which one.
+
     Args:
-        spreadsheet_id: The spreadsheet's id.
         range_name: An A1 range, e.g. "POS-2025!A:I" for all of last year's POS data.
 
     Returns:
         status and rows, where rows is a list of rows and each row is a list of cells.
     """
+    spreadsheet_id = get_settings().require_spreadsheet_id()
     try:
         rows = sheets.read_values(spreadsheet_id, range_name)
     except Exception as exc:  # reported to the model, never raised into the turn
@@ -137,30 +152,27 @@ def decline_pending_tasks(tool_context: ToolContext) -> dict[str, Any]:
 # --- writing, behind the gate ------------------------------------------------------
 
 
-def create_spreadsheet_tab(
-    spreadsheet_id: str, tab_name: str, tool_context: ToolContext
-) -> dict[str, Any]:
-    """Create a tab in the spreadsheet if it does not already exist.
+def create_spreadsheet_tab(tab_name: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Create a tab in the manager's spreadsheet if it does not already exist.
 
     Requires the manager's approval, because adding a tab changes their spreadsheet.
     Safe to call when the tab already exists.
 
     Args:
-        spreadsheet_id: The spreadsheet's id.
         tab_name: The tab to create, e.g. "TODO-2026".
     """
     refusal = approval.require_approval(tool_context.state)
     if refusal is not None:
         return refusal
     try:
-        return sheets.create_tab(spreadsheet_id, tab_name)
+        return sheets.create_tab(get_settings().require_spreadsheet_id(), tab_name)
     except Exception as exc:
         logger.exception("Tab creation failed")
         return {"status": "error", "message": "Could not create the tab.", "detail": str(exc)}
 
 
 def update_spreadsheet_values(
-    spreadsheet_id: str, range_name: str, values: list[list[str]], tool_context: ToolContext
+    range_name: str, values: list[list[str]], tool_context: ToolContext
 ) -> dict[str, Any]:
     """Overwrite a specific range of cells. Requires the manager's approval.
 
@@ -168,7 +180,6 @@ def update_spreadsheet_values(
     the range. Use append_approved_tasks for that.
 
     Args:
-        spreadsheet_id: The spreadsheet's id.
         range_name: An A1 range to overwrite.
         values: Rows of cell values.
     """
@@ -176,20 +187,18 @@ def update_spreadsheet_values(
     if refusal is not None:
         return refusal
     try:
-        return sheets.write_values(spreadsheet_id, range_name, values)
+        return sheets.write_values(get_settings().require_spreadsheet_id(), range_name, values)
     except Exception as exc:
         logger.exception("Sheets update failed")
         return {"status": "error", "message": "Could not write the range.", "detail": str(exc)}
 
 
-def append_approved_tasks(spreadsheet_id: str, tool_context: ToolContext) -> dict[str, Any]:
+def append_approved_tasks(tool_context: ToolContext) -> dict[str, Any]:
     """Append the approved tasks to the TODO tab. Requires the manager's approval.
 
-    Takes no task list on purpose: it writes exactly the tasks the manager approved.
-    Creates the tab and its header row if needed. One approval permits one call.
-
-    Args:
-        spreadsheet_id: The spreadsheet's id.
+    Takes no arguments on purpose: it writes exactly the tasks the manager approved, to
+    the configured spreadsheet. Creates the tab and its header row if needed. One
+    approval permits one call.
 
     Returns:
         status and the rows written, so you can confirm them back to the manager.
@@ -199,6 +208,7 @@ def append_approved_tasks(spreadsheet_id: str, tool_context: ToolContext) -> dic
         return refusal
 
     settings = get_settings()
+    spreadsheet_id = settings.require_spreadsheet_id()
     tab = settings.todo_tab
     try:
         sheets.create_tab(spreadsheet_id, tab)
