@@ -136,6 +136,17 @@ _PAGE = r"""<!doctype html>
     display: inline-block; border: 1px solid #C3BDB1; padding: 0 5px;
     font-size: 10px; letter-spacing: .08em; text-transform: uppercase; margin-right: 6px;
   }
+  .docket .ref { display: block; margin-top: 3px; color: #6B655C; font-size: 11px; }
+  .ticket details { margin-top: 7px; }
+  .ticket summary {
+    cursor: pointer; font-size: 10px; letter-spacing: .1em; text-transform: uppercase;
+    color: #6B655C; user-select: none;
+  }
+  .ticket summary:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  .ticket details pre {
+    margin-top: 7px; padding-top: 7px; border-top: 1px dashed #C3BDB1;
+    max-height: 320px; overflow: auto;
+  }
   .docket .acts { display: flex; gap: 10px; align-items: center; }
   .btn {
     font-family: var(--mono); font-size: 12px; letter-spacing: .08em;
@@ -262,17 +273,46 @@ const TOOL_LABEL = {
   append_approved_tasks: 'Wrote the tasks'
 };
 
+// A receipt, not a code listing. The manager wants to know work happened, not to read
+// fifty lines of generated Python -- the persona says never show them code unless they
+// ask, and a ticket that dumps the whole command asks on their behalf.
+function summarise(name, args) {
+  if (name === 'execute_sandbox_command') {
+    const cmd = args.command || '';
+    const lines = cmd.split('
+').length;
+    const lang = /python3?/.test(cmd) ? 'Python' : 'shell';
+    return {short: lang + ' · ' + lines + ' lines', full: cmd};
+  }
+  return {short: args.range_name || args.tab_name || '', full: ''};
+}
+
 function addTicket(name, args) {
   clearEmpty();
   const el = document.createElement('div');
   el.className = 'ticket';
-  const body = args.command || args.range_name || args.tab_name || '';
-  el.innerHTML = '<div class="head"><span></span><span></span></div><pre></pre>';
+  el.innerHTML = '<div class="head"><span></span><span></span></div>';
   el.querySelector('.head span:first-child').textContent = TOOL_LABEL[name] || name;
   el.querySelector('.head span:last-child').textContent =
     new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-  el.querySelector('pre').textContent = body;
-  if (!body) el.querySelector('pre').remove();
+
+  const {short, full} = summarise(name, args);
+  if (short) {
+    const line = document.createElement('pre');
+    line.textContent = short;
+    el.appendChild(line);
+  }
+  if (full) {
+    const box = document.createElement('details');
+    const sum = document.createElement('summary');
+    sum.textContent = 'Show the code';
+    const pre = document.createElement('pre');
+    pre.textContent = full.length > 4000 ? full.slice(0, 4000) + '
+…' : full;
+    box.appendChild(sum);
+    box.appendChild(pre);
+    el.appendChild(box);
+  }
   log.appendChild(el);
   scroll();
   return el;
@@ -289,6 +329,14 @@ function addDocket(tasks) {
     cat.textContent = t.category || 'Task';
     li.appendChild(cat);
     li.appendChild(document.createTextNode(t.task || ''));
+    // Ceremony is one of the four columns about to be written. Approving three of four
+    // fields sight-unseen would undercut the point of showing the list at all.
+    if (t.ceremony) {
+      const ref = document.createElement('span');
+      ref.className = 'ref';
+      ref.textContent = t.ceremony;
+      li.appendChild(ref);
+    }
     return li.outerHTML;
   }).join('');
   el.innerHTML =

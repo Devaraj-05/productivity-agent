@@ -117,3 +117,25 @@ def test_the_model_is_warned_that_writes_are_refused_without_approval(instructio
 
 def test_a_decline_is_handled_as_explicitly_as_an_approval(lowered):
     assert "decline" in lowered or "says no" in lowered
+
+
+# --- quality of the recommendations -------------------------------------------------
+
+
+def test_the_model_must_ask_for_a_missing_schedule(lowered):
+    """"It's the same as last year" is not a schedule. Without the times the agent
+    cannot tie a rush to a ceremony, and it produced clock-time recommendations instead
+    of ceremony-linked ones."""
+    assert "ask for them" in lowered
+    assert "same as last year" in lowered
+
+
+def test_recommendations_must_differ_from_each_other(lowered):
+    """Three tasks that all say "add a Support Barista" with different times are one
+    recommendation written out three times."""
+    assert "different action" in lowered
+
+
+def test_inventory_actions_are_invited_not_just_staffing(instruction):
+    assert "Inventory" in instruction
+    assert "batched" in instruction or "prep-ahead" in instruction
