@@ -255,3 +255,42 @@ def test_a_read_failure_forbids_the_model_from_speculating(monkeypatch):
 
     assert "do not guess" in message
     assert "memory" in message
+
+
+def test_a_missing_spreadsheet_id_is_reported_not_raised(ctx, monkeypatch):
+    """Every tool returns a dict rather than raising. An exception escaping into the
+    turn kills it with nothing the manager can act on, and a misconfigured service is
+    exactly when you most want a sentence back."""
+    monkeypatch.setenv("SPREADSHEET_ID", "")
+    from coffee_mgr.config import get_settings
+
+    get_settings.cache_clear()
+
+    assert tools.read_spreadsheet_values("POS-2025!A:I")["status"] == "error"
+
+    tools.propose_todo_tasks(TASKS, ctx)
+    tools.approve_pending_tasks(ctx)
+    assert tools.append_approved_tasks(ctx)["status"] == "error"
+
+
+def test_no_tool_raises_on_any_plausible_failure(ctx, monkeypatch):
+    """A blanket check across the surface: whatever goes wrong underneath, the model
+    gets a dict."""
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("everything is on fire")
+
+    for name in ("read_values", "list_tab_titles", "create_tab", "write_values",
+                 "append_rows", "ensure_headers"):
+        monkeypatch.setattr(sheets, name, explode)
+
+    tools.propose_todo_tasks(TASKS, ctx)
+    tools.approve_pending_tasks(ctx)
+
+    for call in (
+        lambda: tools.read_spreadsheet_values("POS-2025!A:I"),
+        lambda: tools.create_spreadsheet_tab("TODO-2026", ctx),
+        lambda: tools.update_spreadsheet_values("TODO-2026!A1", [["x"]], ctx),
+        lambda: tools.append_approved_tasks(ctx),
+    ):
+        assert isinstance(call(), dict)

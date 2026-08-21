@@ -37,7 +37,7 @@ from typing_extensions import TypedDict
 from google.adk.tools import ToolContext
 
 from . import approval, sandbox, sheets
-from .config import get_settings
+from .config import ConfigError, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -92,9 +92,25 @@ def read_spreadsheet_values(range_name: str) -> dict[str, Any]:
     Returns:
         status and rows, where rows is a list of rows and each row is a list of cells.
     """
-    spreadsheet_id = get_settings().require_spreadsheet_id()
     try:
+        spreadsheet_id = get_settings().require_spreadsheet_id()
         rows = sheets.read_values(spreadsheet_id, range_name)
+    except ConfigError as exc:
+        # Inside the try on purpose. Every tool here returns a dict rather than raising,
+        # because an exception escaping into the turn kills it with no message the
+        # manager can act on. A missing SPREADSHEET_ID is an operator mistake, but it
+        # should still come back as a sentence, not a stack trace.
+        logger.error("Spreadsheet not configured: %s", exc)
+        return {
+            "status": "error",
+            "cause": "not_configured",
+            "message": (
+                "This assistant has no spreadsheet configured, so there is nothing to "
+                "read. Tell the manager the service is misconfigured and that you cannot "
+                "do anything until an administrator sets it up."
+            ),
+            "detail": str(exc),
+        }
     except Exception as exc:  # reported to the model, never raised into the turn
         cause, explanation = sheets.diagnose(exc)
         logger.exception("Sheets read failed (%s)", cause)
@@ -208,15 +224,25 @@ def append_approved_tasks(tool_context: ToolContext) -> dict[str, Any]:
         return refusal
 
     settings = get_settings()
-    spreadsheet_id = settings.require_spreadsheet_id()
     tab = settings.todo_tab
     try:
+        spreadsheet_id = settings.require_spreadsheet_id()
         sheets.create_tab(spreadsheet_id, tab)
         sheets.ensure_headers(spreadsheet_id, tab, settings.todo_headers)
         # Consumed only once the tab is ready, so a failure before this point leaves the
         # approval intact and the manager does not have to say yes twice.
         rows = approval.consume(tool_context.state, date_added=date.today().isoformat())
         result = sheets.append_rows(spreadsheet_id, tab, rows)
+    except ConfigError as exc:
+        logger.error("Spreadsheet not configured: %s", exc)
+        return {
+            "status": "error",
+            "message": (
+                "Nothing was written: this assistant has no spreadsheet configured. Tell "
+                "the manager the service is misconfigured."
+            ),
+            "detail": str(exc),
+        }
     except approval.ApprovalError as exc:
         return {"status": "approval_required", "message": str(exc)}
     except Exception as exc:
